@@ -20,6 +20,7 @@ import AcademicEvidenceFields, {
     validateAcademicDraft,
 } from "./AcademicEvidenceFields";
 import { academicPayload } from "./academic-payload";
+import { formatSubmissionError } from "./submission-error";
 
 export interface MethodOption {
     ma_phuong_thuc: string;
@@ -672,32 +673,7 @@ export default function NopHoSoClient({
             if (!result.success || !result.maHoSo) {
                 if (["not_started", "completed"].includes(result.rollback))
                     pendingSubmission.current = null;
-                const rawMsg = result.message || "";
-                if (
-                    existingDossier ||
-                    rawMsg.toLowerCase().includes("already submitted") ||
-                    rawMsg.toLowerCase().includes("trùng nguyện vọng") ||
-                    rawMsg.toLowerCase().includes("đã có hồ sơ")
-                ) {
-                    setSubmitError(
-                        "Tài khoản CCCD này đã có hồ sơ xét tuyển trên hệ thống cho năm 2026. Mỗi thí sinh chỉ được nộp 1 hồ sơ chính thức. Vui lòng vào trang 'Nguyện vọng của tôi' để theo dõi kết quả, hoặc đăng ký tài khoản với số CCCD khác nếu muốn kiểm thử nộp hồ sơ mới.",
-                    );
-                } else if (
-                    rawMsg.toLowerCase().includes("số điện thoại") ||
-                    rawMsg.toLowerCase().includes("so_dien_thoai") ||
-                    rawMsg.toLowerCase().includes("phone") ||
-                    rawMsg.toLowerCase().includes("duplicate key") ||
-                    rawMsg.toLowerCase().includes("thi_sinh_so_dien_thoai_key")
-                ) {
-                    setSubmitError(
-                        "Số điện thoại này đã được sử dụng bởi một tài khoản thí sinh khác trên hệ thống. Vui lòng quay lại Bước 2 để kiểm tra và nhập số điện thoại chưa từng đăng ký.",
-                    );
-                } else {
-                    setSubmitError(
-                        rawMsg ||
-                            "Chưa xác nhận được lần nộp. Vui lòng thử lại để đối soát.",
-                    );
-                }
+                setSubmitError(formatSubmissionError(result.message, !!existingDossier));
                 return;
             }
 
