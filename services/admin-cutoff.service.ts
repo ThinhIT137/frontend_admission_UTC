@@ -4,24 +4,53 @@ import { adminService } from "./user.service";
 import { validateMethodConfig } from "@/libs/admission-catalog";
 
 export class CutoffError extends Error {
+  /**
+   * - Khởi tạo lỗi từ thông báo nghiệp vụ.
+   * - Gắn mã HTTP được truyền vào hoặc mặc định 400.
+   */
   constructor(message: string, public status = 400) { super(message); }
 }
 export type ScorePatch = { ma_diem_tt?: string; ma_phuong_thuc?: string; diem: number | null;
   nguyen_vong_toi_da?: number | null; diem_uu_tien_toi_thieu?: number | null; dieu_kien_mon?: Prisma.InputJsonValue | null };
 export type QuotaPatch = { chi_tieu?: number; trung_tuyen?: number; diem_trung_tuyen?: ScorePatch[]; phuong_thuc_ids?: string[] };
+/**
+ * - Gọi getAdminId để xác thực phiên quản trị.
+ * - Trả mã quản trị viên hoặc báo lỗi 403 nếu xác thực thất bại.
+ */
 async function actor() {
   try { return await adminService.getAdminId(); } catch { throw new CutoffError("Cần đăng nhập tài khoản quản trị", 403); }
 }
 const include = { chuong_trinh: { select: { ma_chuong_trinh: true, ten_chuong_trinh: true, ma_nganh: true } },
   diem_trung_tuyen: { include: { phuong_thuc: true } }, phuong_thuc_ap_dung: { include: { phuong_thuc: true } } } as const;
+/**
+ * - Kiểm tra kiểu số và tính nguyên.
+ * - Trả true khi giá trị nằm trong đoạn từ low đến high.
+ */
 const integer = (value: unknown, low: number, high = Number.MAX_SAFE_INTEGER) => typeof value === "number" && Number.isInteger(value) && value >= low && value <= high;
+/**
+ * - Kiểm tra năm là số nguyên từ 2000 đến 2100.
+ * - Báo lỗi nếu năm nằm ngoài phạm vi.
+ */
 const yearValid = (year: unknown) => { if (!integer(year, 2000, 2100)) throw new CutoffError("Năm tuyển sinh không hợp lệ"); };
+/**
+ * - Sắp khóa của từng đối tượng và chuẩn hóa giá trị đệ quy.
+ * - Trả chuỗi JSON để so sánh mà không phụ thuộc thứ tự khóa.
+ */
 const stable = (value: unknown): string => value && typeof value === "object" && !Array.isArray(value)
   ? JSON.stringify(Object.keys(value).sort().map(key => [key, stable((value as Record<string, unknown>)[key])])) : JSON.stringify(value);
+/**
+ * - Lấy khóa giao dịch PostgreSQL theo năm.
+ * - Trả bản ghi admission_year_lock WHERE nam = year hoặc null.
+ */
 async function yearLock(tx: Prisma.TransactionClient, year: number) {
+  // Dùng cùng khóa cho thao tác nhập điểm và khóa năm để tránh ghi điểm trong lúc chốt.
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(${71030000 + year})`;
   return tx.admissionYearLock.findUnique({ where: { nam: year } });
 }
+/**
+ * - Khóa và đọc phuong_thuc_xet_tuyen WHERE ma_phuong_thuc = code.
+ * - Kiểm tra cấu hình và từ chối điểm không hữu hạn hoặc ngoài thang.
+ */
 async function checkRange(tx: Prisma.TransactionClient, code: string, score: number) {
   await tx.$queryRaw`SELECT ma_phuong_thuc FROM phuong_thuc_xet_tuyen WHERE ma_phuong_thuc = ${code} FOR UPDATE`;
   const method = await tx.phuongThucXetTuyen.findUnique({ where: { ma_phuong_thuc: code } });
@@ -31,10 +60,19 @@ async function checkRange(tx: Prisma.TransactionClient, code: string, score: num
     throw new CutoffError(`Điểm phải trong khoảng ${config.diem_toi_thieu}–${config.diem_toi_da}`);
 }
 
+/**
+ * - Xác thực quản trị viên và kiểm tra năm nếu được truyền vào.
+ * - Đọc lich_su_diem_chuan, thêm WHERE nam = year khi lọc theo năm.
+ * - Trả chương trình, điểm và phương thức áp dụng theo năm giảm dần.
+ */
 export async function listAdminCutoffs(year?: number) {
   await actor(); if (year !== undefined) yearValid(year);
   return prisma.lichSuDiemChuan.findMany({ where: year === undefined ? {} : { nam: year }, include, orderBy: { nam: "desc" } });
 }
+/**
+ * - Xác thực quản trị viên và tìm lich_su_diem_chuan WHERE ma_ls_dc = key.
+ * - Trả bản ghi kèm chương trình và phương thức hoặc báo lỗi 404.
+ */
 export async function getAdminCutoff(key: string) {
   await actor();
   const row = await prisma.lichSuDiemChuan.findUnique({ where: { ma_ls_dc: key }, include });
@@ -42,6 +80,12 @@ export async function getAdminCutoff(key: string) {
   return row;
 }
 
+/**
+ * - Xác thực quản trị viên, kiểm tra năm, chỉ tiêu, mã chương trình và danh sách phương thức.
+ * - Khóa theo năm, từ chối năm đã chốt hoặc lich_su_diem_chuan trùng (ma_chuong_trinh, nam).
+ * - Đối chiếu ma_phuong_thuc với phuong_thuc_xet_tuyen, kiểm tra điểm và điều kiện xét tuyển.
+ * - Tạo lich_su_diem_chuan, cutoff_method và diem_trung_tuyen cho điểm khác null, rồi trả dữ liệu vừa lưu.
+ */
 export async function createAdminCutoff(data: { ma_chuong_trinh: string; nam: number; chi_tieu: number; phuong_thuc_ids: string[]; diem_trung_tuyen?: ScorePatch[] }) {
   const admin = await actor(); yearValid(data.nam);
   if (!integer(data.chi_tieu, 1) || typeof data.ma_chuong_trinh !== "string" || !data.ma_chuong_trinh.trim() ||
@@ -65,7 +109,7 @@ export async function createAdminCutoff(data: { ma_chuong_trinh: string; nam: nu
       if (item.nguyen_vong_toi_da != null && !integer(item.nguyen_vong_toi_da, 1) || item.diem_uu_tien_toi_thieu != null &&
           (typeof item.diem_uu_tien_toi_thieu !== "number" || !Number.isFinite(item.diem_uu_tien_toi_thieu) || item.diem_uu_tien_toi_thieu < 0)) throw new CutoffError("Điều kiện không hợp lệ");
     }
-    // A selected method is not a score. UI creates no score placeholders.
+    // Chọn phương thức chưa có nghĩa là đã nhập điểm.
     return tx.lichSuDiemChuan.create({ data: { ma_chuong_trinh: data.ma_chuong_trinh, nam: data.nam,
       chi_tieu: data.chi_tieu, ma_admin_cap_nhat: admin,
       diem_trung_tuyen: { create: entered.filter(item => item.diem !== null).map(item => ({ ma_phuong_thuc: item.ma_phuong_thuc!, diem: item.diem!,
@@ -75,6 +119,13 @@ export async function createAdminCutoff(data: { ma_chuong_trinh: string; nam: nu
   });
 }
 
+/**
+ * - Xác thực quản trị viên, kiểm tra dữ liệu và tra lich_su_diem_chuan WHERE ma_ls_dc = key.
+ * - Khóa theo năm rồi khóa bản ghi, đọc lại để phát hiện thay đổi năm.
+ * - Giữ các phương thức cũ, chặn thêm phương thức hoặc đổi điểm và điều kiện khi năm đã khóa.
+ * - Kiểm tra thang điểm, thêm điểm mới hoặc sửa và xóa diem_trung_tuyen theo ma_diem_tt khi cần.
+ * - Bổ sung cutoff_method, cập nhật lich_su_diem_chuan theo ma_ls_dc và trả bản ghi mới.
+ */
 export async function updateAdminCutoff(key: string, patch: QuotaPatch) {
   const admin = await actor();
   if (patch.diem_trung_tuyen !== undefined && (!Array.isArray(patch.diem_trung_tuyen) || patch.diem_trung_tuyen.length > 1000)) throw new CutoffError("Danh sách điểm không hợp lệ");
@@ -113,7 +164,7 @@ export async function updateAdminCutoff(key: string, patch: QuotaPatch) {
       if (locked && changed) throw new CutoffError("Điểm năm tuyển sinh này đã khóa", 409);
       return { code, old, value, changed };
     });
-    // Lock methods in a fixed order, matching backend configuration updates.
+    // Cùng thứ tự khóa với luồng cấu hình phương thức để giảm nguy cơ khóa chéo.
     for (const item of [...changes].sort((a,b) => a.code.localeCompare(b.code))) {
       if (!item.changed || item.value.diem === null) continue;
       await checkRange(tx, item.code, item.value.diem);
@@ -131,6 +182,11 @@ export async function updateAdminCutoff(key: string, patch: QuotaPatch) {
   });
 }
 
+/**
+ * - Xác thực quản trị viên và tìm năm của bản ghi theo ma_ls_dc.
+ * - Khóa theo năm, từ chối nếu admission_year_lock đã có năm này.
+ * - Xóa lich_su_diem_chuan WHERE ma_ls_dc = key trong giao dịch.
+ */
 export async function deleteAdminCutoff(key: string) {
   await actor(); const row = await getAdminCutoff(key);
   return prisma.$transaction(async tx => {
@@ -139,6 +195,11 @@ export async function deleteAdminCutoff(key: string) {
   });
 }
 
+/**
+ * - Xác thực quản trị viên, kiểm tra năm và đối chiếu năm xác nhận.
+ * - Khóa theo năm rồi tạo bản ghi admission_year_lock cho nam = year nếu chưa có.
+ * - Trả năm và trạng thái locked = true.
+ */
 export async function lockAdminScoreYear(year: number, confirmation: number) {
   const admin = await actor(); yearValid(year);
   if (confirmation !== year) throw new CutoffError("Nhập đúng năm để xác nhận khóa");

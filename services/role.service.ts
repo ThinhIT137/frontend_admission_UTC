@@ -13,6 +13,11 @@ export interface UpdateRoleRequest {
 }
 
 export const roleService = {
+    /**
+     * - Lọc vai_tro theo ten_vai_tro hoặc mo_ta nếu có từ khóa.
+     * - Đếm và đọc một trang với cùng điều kiện.
+     * - Trả dữ liệu, tổng số dòng, trang hiện tại và tổng số trang.
+     */
     get: async (search?: string, page: number = 1, limit: number = 10) => {
         const where: any = {};
         
@@ -40,6 +45,11 @@ export const roleService = {
         };
     },
 
+    /**
+     * - Kiểm tra quyền Super Admin của người thực hiện.
+     * - Tra vai_tro theo ten_vai_tro và từ chối tên trùng.
+     * - Thêm vai trò cùng mô tả vào vai_tro.
+     */
     create: async (data: CreateRoleRequest, ma_admin_thuc_hien: string) => {
         if (!(await adminService.isSuperAdmin(ma_admin_thuc_hien))) {
             throw new Error("Chỉ Super Admin mới có quyền tạo vai trò");
@@ -58,6 +68,11 @@ export const roleService = {
         });
     },
 
+    /**
+     * - Kiểm tra quyền Super Admin và tìm vai_tro theo ma_vai_tro.
+     * - Khi đổi tên, kiểm tra trùng ten_vai_tro.
+     * - Cập nhật vai_tro theo ma_vai_tro.
+     */
     update: async (ma_vai_tro: string, data: UpdateRoleRequest, ma_admin_thuc_hien: string) => {
         if (!(await adminService.isSuperAdmin(ma_admin_thuc_hien))) {
             throw new Error("Chỉ Super Admin mới có quyền sửa vai trò");
@@ -77,6 +92,11 @@ export const roleService = {
         });
     },
 
+    /**
+     * - Kiểm tra quyền Super Admin, tìm vai_tro theo ma_vai_tro và đếm admin liên quan.
+     * - Từ chối nếu vai trò không tồn tại, là super_admin hoặc chuyen_vien, hay đang được sử dụng.
+     * - Xóa vai_tro theo ma_vai_tro.
+     */
     delete: async (ma_vai_tro: string, ma_admin_thuc_hien: string) => {
         if (!(await adminService.isSuperAdmin(ma_admin_thuc_hien))) {
             throw new Error("Chỉ Super Admin mới có quyền xóa vai trò");

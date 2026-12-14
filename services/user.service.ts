@@ -16,11 +16,18 @@ import { tokenService } from "./token.service";
 export const adminService = {
     /* =====================================================================
      Kiểm tra admin
+     - Tra bảng admin theo ma_admin bằng kết nối hiện tại.
+     - Chỉ thử kết nối lại khi dùng Prisma Client mặc định.
+     - Trả true nếu tìm thấy tài khoản.
     =====================================================================*/
     isValidAdmin: async (
         ma_admin: string,
         client: Prisma.TransactionClient | PrismaClient = prisma,
     ) => {
+        /**
+         * - Tìm bản ghi admin theo ma_admin.
+         * - Trả bản ghi hoặc null cho bước kiểm tra.
+         */
         const read = () => client.admin.findUnique({ where: { ma_admin } });
         // Không thử lại trong transaction đã bị lỗi; outage phải truyền lên,
         // không được coi như tài khoản bị vô hiệu rồi xóa phiên đang hợp lệ.
@@ -31,6 +38,9 @@ export const adminService = {
     },
     /* =====================================================================
      Đăng nhập
+     - Tìm admin theo email và đối chiếu mật khẩu với mat_khau đã băm.
+     - Từ chối khi sai thông tin, nếu đúng thì tạo cặp token theo ma_admin.
+     - Ghi accessToken và refreshToken vào cookie.
     =====================================================================*/
     login: async ({ email, password }: LoginPayload) => {
         const user = await readAuthWithReconnect(() =>
@@ -55,6 +65,8 @@ export const adminService = {
 
     /* =====================================================================
      Đăng xuất
+     - Xóa cookie accessToken.
+     - Xóa cookie refreshToken.
     =====================================================================*/
     logOut: async () => {
         await cookieService.deleteCookie("accessToken");
@@ -62,6 +74,9 @@ export const adminService = {
     },
     /* =====================================================================
      Refresh Access Token
+     - Đọc và xác minh refreshToken, báo lỗi nếu thiếu.
+     - Kiểm tra admin WHERE ma_admin = payload.userId, xóa phiên nếu token sai hoặc tài khoản không còn.
+     - Cấp cặp token mới rồi thay hai cookie cũ.
     =====================================================================*/
     refreshAccessToken: async () => {
         const refresh = await cookieService.getCookie("refreshToken");
@@ -100,8 +115,10 @@ export const adminService = {
     },
     /* =====================================================================
      getUser
+     - Đọc và xác minh accessToken, trả null nếu thiếu hoặc sai.
+     - Tra admin WHERE ma_admin = payload.userId kèm vai_tro.
+     - Trả thông tin hiển thị không chứa mật khẩu hoặc null nếu không tìm thấy.
     =====================================================================*/
-    // Trả thông tin an toàn để hiển thị/kiểm quyền, không chọn trường mật khẩu trong truy vấn.
     getCurrentUser: async () => {
         const token = await cookieService.getCookie("accessToken");
         if (!token) {
@@ -131,8 +148,10 @@ export const adminService = {
     },
     /*
         get admin_id
+        - Xác minh accessToken và thử gia hạn nếu cần khi có refreshToken.
+        - Kiểm tra userId rồi tìm admin WHERE ma_admin = userId kèm vai_tro.
+        - Chỉ trả mã tài khoản có vai trò super_admin hoặc chuyen_vien.
     */
-    // Dành cho thao tác quản trị cần danh tính: thử refresh nếu cần, rồi kiểm tra vai trò hiện tại.
     getAdminId: async () => {
         let accesstoken = await cookieService.getCookie("accessToken");
         let payload = accesstoken
@@ -170,6 +189,8 @@ export const adminService = {
 
     /*====================================================================
         Check Super Admin
+        - Tìm admin theo ma_admin kèm bản ghi vai_tro.
+        - Trả true khi ten_vai_tro bằng super_admin.
     ====================================================================*/
     isSuperAdmin: async (ma_admin: string) => {
         const admin = await readAuthWithReconnect(() =>
@@ -183,6 +204,9 @@ export const adminService = {
 
     /*====================================================================
         Get Danh sách Admin
+        - Lọc admin theo ho_ten hoặc email và vai_tro.ten_vai_tro nếu có.
+        - Đếm và lấy một trang theo create_at giảm dần.
+        - Trả thông tin tài khoản, tổng số dòng, trang và tổng số trang.
     ====================================================================*/
     get: async (
         search?: string,
@@ -230,6 +254,9 @@ export const adminService = {
 
     /*====================================================================
         Create Admin
+        - Dùng isSuperAdmin để kiểm tra ma_admin_thuc_hien.
+        - Tra admin theo email và từ chối nếu đã tồn tại.
+        - Băm mật khẩu rồi thêm tài khoản vào admin.
     ====================================================================*/
     create: async (data: CreateAdminRequest, ma_admin_thuc_hien: string) => {
         if (!(await adminService.isSuperAdmin(ma_admin_thuc_hien))) {
@@ -253,8 +280,11 @@ export const adminService = {
 
     /*====================================================================
         Update Admin
+        - Yêu cầu quyền Super Admin khi sửa người khác hoặc thay ma_vai_tro.
+        - Băm mật khẩu mới nếu có, nếu không thì giữ mật khẩu cũ.
+        - Kiểm tra email mới trong admin và từ chối khi tài khoản khác đang dùng.
+        - Cập nhật admin theo ma_admin.
     ====================================================================*/
-    // Được sửa thông tin chính mình; đổi vai trò hoặc sửa người khác phải qua quyền Super Admin.
     update: async (
         ma_admin: string,
         data: UpdateAdminRequest,
@@ -295,8 +325,10 @@ export const adminService = {
 
     /*====================================================================
         Delete Admin
+        - Gọi isSuperAdmin(ma_admin_thuc_hien) và từ chối nếu người thực hiện không phải Super Admin.
+        - Chặn tự xóa khi ma_admin = ma_admin_thuc_hien.
+        - Xóa tài khoản đích bằng DELETE FROM admin WHERE ma_admin = :ma_admin.
     ====================================================================*/
-    // Chỉ Super Admin được xóa tài khoản; chặn tự xóa để tránh mất phiên quản trị của chính mình.
     delete: async (ma_admin: string, ma_admin_thuc_hien: string) => {
         if (!(await adminService.isSuperAdmin(ma_admin_thuc_hien))) {
             throw new Error("Chỉ Super Admin mới có quyền xóa tài khoản");

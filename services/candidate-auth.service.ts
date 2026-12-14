@@ -12,6 +12,10 @@ export type CandidateProfile = {
     so_dien_thoai: string;
 };
 export class CandidateAuthError extends Error {
+    /**
+     * - Khởi tạo CandidateAuthError từ thông báo lỗi.
+     * - Lưu mã HTTP và tên trường liên quan nếu có.
+     */
     constructor(
         public status: number,
         message = "Không thể xác thực tài khoản thí sinh",
@@ -27,13 +31,25 @@ const profileSelect = {
     ho_ten: true,
     so_dien_thoai: true,
 } as const;
+/**
+ * - Đọc JWT_AUDIENCE rồi thử jwt_audience.
+ * - Trả undefined khi chưa cấu hình đối tượng nhận JWT.
+ */
 const audience = () =>
     process.env.JWT_AUDIENCE || process.env.jwt_audience || undefined;
+/**
+ * - Đọc JWT_ACCESSTOKEN và báo lỗi 503 nếu thiếu.
+ * - Trả khóa dưới dạng byte UTF-8.
+ */
 function secret() {
     const value = process.env.JWT_ACCESSTOKEN;
     if (!value) throw new CandidateAuthError(503);
     return new TextEncoder().encode(value);
 }
+/**
+ * - Kiểm tra CCCD gồm 12 chữ số và mật khẩu dài 10–128 ký tự.
+ * - Trả cặp thông tin hợp lệ hoặc báo lỗi 400.
+ */
 function credentials(input: Record<string, unknown>) {
     if (
         typeof input.cccd !== "string" ||
@@ -45,13 +61,25 @@ function credentials(input: Record<string, unknown>) {
         throw new CandidateAuthError(400);
     return { cccd: input.cccd, password: input.password };
 }
+/**
+ * - Kiểm tra hạn mức 60 lượt mỗi phút cho nhóm candidate-auth.
+ * - Từ chối yêu cầu khi đã hết hạn mức.
+ */
 export function limitCandidateAuth() {
     publicApiLimiter.check("candidate-auth", 60);
 }
 // Salt được băm dưới dạng chuỗi UTF-8, đúng định dạng PBKDF2 đang dùng ở backend điểm.
+/**
+ * - Dùng PBKDF2-SHA256 với mật khẩu, salt và 600.000 vòng.
+ * - Trả kết quả 32 byte dưới dạng Buffer.
+ */
 async function hash(password: string, salt: string) {
     return Buffer.from(await derive(password, salt, 600_000, 32, "sha256"));
 }
+/**
+ * - Lấy kho cookie và đặt HttpOnly, SameSite=Lax, Secure trong môi trường production.
+ * - Ghi candidateToken trong 15 phút và candidateRefresh trong 7 ngày.
+ */
 export async function setCandidateCookies(tokens: {
     access_token: string;
     refresh_token: string;
@@ -69,8 +97,17 @@ export async function setCandidateCookies(tokens: {
         maxAge: 604800,
     });
 }
+/**
+ * - Gắn CCCD và vai trò thi_sinh vào dữ liệu chung.
+ * - Ký song song hai JWT và trả cặp access_token, refresh_token.
+ */
 async function issue(cccd: string) {
     const base = { cccd, role: "thi_sinh" };
+    /**
+     * - Đặt loại token, CCCD, thời điểm cấp và hết hạn.
+     * - Thêm jti ngẫu nhiên cho token làm mới và audience nếu có cấu hình.
+     * - Trả JWT đã ký bằng HS256.
+     */
     const create = (type: "access" | "refresh", ttl: number) => {
         let jwt = new SignJWT({ ...base, token_type: type })
             .setProtectedHeader({ alg: "HS256" })
@@ -88,6 +125,11 @@ async function issue(cccd: string) {
     ]);
     return { access_token, refresh_token };
 }
+/**
+ * - Xác minh chữ ký HS256, audience và các trường exp, iat, sub.
+ * - Kiểm tra vai trò, loại token và CCCD 12 chữ số khớp với sub.
+ * - Trả CCCD hoặc báo lỗi 401 cho token không hợp lệ.
+ */
 async function verify(token: string, type: "access" | "refresh") {
     try {
         const { payload } = await jwtVerify(token, secret(), {
@@ -110,6 +152,10 @@ async function verify(token: string, type: "access" | "refresh") {
         throw new CandidateAuthError(401);
     }
 }
+/**
+ * - Tìm thi_sinh WHERE cccd = :cccd và kiểm tra đã có mật khẩu.
+ * - Báo lỗi 401 nếu chưa có, nếu hợp lệ chỉ trả CCCD, họ tên và số điện thoại.
+ */
 async function account(cccd: string): Promise<CandidateProfile> {
     const found = await prisma.thiSinh.findUnique({
         where: { cccd },
@@ -122,6 +168,11 @@ async function account(cccd: string): Promise<CandidateProfile> {
         so_dien_thoai: found.so_dien_thoai,
     };
 }
+/**
+ * - Kiểm tra thông tin đăng nhập rồi tìm thi_sinh theo cccd.
+ * - Kiểm tra định dạng mật khẩu lưu trữ, băm và so sánh bằng timingSafeEqual.
+ * - Báo lỗi 401 nếu sai, nếu đúng thì ghi cookie và trả thông tin thí sinh.
+ */
 export async function loginCandidate(
     input: Record<string, unknown>,
 ): Promise<CandidateProfile> {
@@ -147,6 +198,12 @@ export async function loginCandidate(
     await setCandidateCookies(await issue(cccd));
     return { cccd, ho_ten: found.ho_ten, so_dien_thoai: found.so_dien_thoai };
 }
+/**
+ * - Kiểm tra khóa ký, CCCD, mật khẩu, họ tên và số điện thoại.
+ * - Tạo salt và băm mật khẩu trước khi thêm bản ghi thi_sinh.
+ * - Khi gặp P2002, xác định trường trùng từ thông tin lỗi hoặc tra thi_sinh theo so_dien_thoai.
+ * - Sau khi tạo thành công, cấp cookie phiên và trả thông tin thí sinh.
+ */
 export async function registerCandidate(
     input: Record<string, unknown>,
 ): Promise<CandidateProfile> {
@@ -192,6 +249,7 @@ export async function registerCandidate(
             let isPhone = targetStr.includes("so_dien_thoai") || targetStr.includes("phone");
 
             if (!isPhone && !targetStr.includes("cccd") && !targetStr.includes("pkey")) {
+                // Nếu lỗi không chỉ rõ trường bị trùng, đối chiếu số điện thoại trước khi chọn thông báo.
                 const existingPhone = await prisma.thiSinh.findUnique({
                     where: { so_dien_thoai: input.so_dien_thoai as string },
                     select: { cccd: true }
@@ -212,6 +270,11 @@ export async function registerCandidate(
     await setCandidateCookies(await issue(cccd));
     return user;
 }
+/**
+ * - Đọc candidateRefresh và xác minh JWT loại refresh.
+ * - Tra thi_sinh theo cccd để kiểm tra tài khoản còn mật khẩu.
+ * - Cấp lại cặp cookie và trả token truy cập mới.
+ */
 export async function refreshCandidateSession(): Promise<string> {
     const token = (await cookies()).get("candidateRefresh")?.value;
     if (!token) throw new CandidateAuthError(401);
@@ -221,6 +284,10 @@ export async function refreshCandidateSession(): Promise<string> {
     await setCandidateCookies(tokens);
     return tokens.access_token;
 }
+/**
+ * - Đọc và xác minh candidateToken, chỉ thử gia hạn khi gặp lỗi 401.
+ * - Tra thi_sinh theo cccd đã xác minh và trả thông tin tài khoản.
+ */
 export async function currentCandidate(): Promise<CandidateProfile> {
     const token = (await cookies()).get("candidateToken")?.value;
     let cccd: string;
@@ -234,6 +301,10 @@ export async function currentCandidate(): Promise<CandidateProfile> {
     }
     return account(cccd);
 }
+/**
+ * - Xóa cookie candidateToken.
+ * - Xóa cookie candidateRefresh để kết thúc khả năng gia hạn.
+ */
 export async function logoutCandidate() {
     const jar = await cookies();
     jar.delete("candidateToken");

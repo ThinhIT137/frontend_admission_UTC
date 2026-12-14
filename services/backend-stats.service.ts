@@ -32,7 +32,11 @@ type Methods = {
         ty_trong: number;
     }>;
 };
-/** Lấy thống kê của một năm bằng phiên admin, rồi đổi tên trường cho biểu đồ giao diện. */
+/**
+ * - Gắn nam_tuyen_sinh vào các yêu cầu GET bằng phiên quản trị.
+ * - Gọi song song /thong-ke/tong-quan, /thong-ke/nganh-hoc và /thong-ke/xet-tuyen.
+ * - Trả dữ liệu tổng quan, ngành, phương thức, tổ hợp và xu hướng theo ngày cho biểu đồ.
+ */
 export async function backendStats(year: number) {
     const query = `?nam_tuyen_sinh=${year}`;
     // Ba báo cáo độc lập nên có thể lấy đồng thời; một yêu cầu lỗi thì cả hàm báo lỗi.
@@ -73,6 +77,7 @@ export async function backendStats(year: number) {
             soHoSo: m.tong_ho_so,
             tiLePhanTram: m.ty_trong,
         })),
+        // Thống kê tổ hợp nằm trong cùng phản hồi với thống kê phương thức.
         combinations: methods.theo_to_hop.map((m) => ({
             maToHop: m.ma_to_hop,
             soHoSo: m.tong_ho_so,

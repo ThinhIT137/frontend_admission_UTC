@@ -25,7 +25,11 @@ type Report = {
     du_lieu: ReportRow[];
     phan_trang: { total_pages: number; total: number };
 };
-/** Lấy đủ các trang báo cáo theo năm để màn hình và chức năng xuất dùng cùng một tập dữ liệu. */
+/**
+ * - Gọi GET /bao-cao/trung-tuyen với phiên quản trị, nam_tuyen_sinh và page_size = 100.
+ * - Từ chối báo cáo vượt 10.000 dòng, sau đó lấy các trang còn lại.
+ * - Trả danh sách thí sinh cùng các chương trình và phương thức đã loại trùng theo mã.
+ */
 export async function backendReport(year: number) {
     const first = await backendRequest<Report>(
         "score",
@@ -83,6 +87,7 @@ export async function backendReport(year: number) {
     }));
     return {
         candidates,
+        // Dùng mã làm khóa của Map để mỗi chương trình và phương thức chỉ xuất hiện một lần.
         programs: [
             ...new Map(
                 candidates.map((r) => [

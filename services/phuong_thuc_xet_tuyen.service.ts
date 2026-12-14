@@ -2,6 +2,10 @@ import prisma from "@/libs/prisma";
 import { adminService } from "./user.service";
 import { validateMethodConfig, type MethodConfig } from "@/libs/admission-catalog";
 
+/**
+ * - Đọc toàn bộ phuong_thuc_xet_tuyen.
+ * - Trả danh sách theo ma_phuong_thuc tăng dần.
+ */
 export const getPhuongThucXetTuyenList = async () => {
   try {
     const list = await prisma.phuongThucXetTuyen.findMany({
@@ -14,6 +18,11 @@ export const getPhuongThucXetTuyenList = async () => {
   }
 };
 
+/**
+ * - Xác thực quản trị viên, kiểm tra cấu hình, mã và tên phương thức.
+ * - Tra phuong_thuc_xet_tuyen theo ma_phuong_thuc để chặn mã trùng.
+ * - Thêm phương thức cùng cấu hình hợp lệ và trả bản ghi mới.
+ */
 export const createPhuongThucXetTuyen = async (data: { ma_phuong_thuc: string; ten_phuong_thuc: string } & MethodConfig) => {
   try {
     await adminService.getAdminId();
@@ -40,6 +49,11 @@ export const createPhuongThucXetTuyen = async (data: { ma_phuong_thuc: string; t
   }
 };
 
+/**
+ * - Xác thực quản trị viên, kiểm tra cấu hình và tên phương thức.
+ * - Khóa phuong_thuc_xet_tuyen theo ma_phuong_thuc và đếm điểm ngoài thang mới trong diem_trung_tuyen cùng mã.
+ * - Nếu không có điểm ngoài thang, lưu tên và cấu hình rồi trả phương thức.
+ */
 export const updatePhuongThucXetTuyen = async (ma_phuong_thuc: string, data: { ten_phuong_thuc: string } & MethodConfig) => {
   try {
     await adminService.getAdminId();
@@ -49,6 +63,7 @@ export const updatePhuongThucXetTuyen = async (ma_phuong_thuc: string, data: { t
       throw new Error("Tên phương thức không được để trống");
     }
     return await prisma.$transaction(async tx => {
+      // Dùng cùng khóa hàng với luồng nhập điểm để kiểm tra thang điểm trên dữ liệu nhất quán.
       await tx.$queryRaw`SELECT ma_phuong_thuc FROM phuong_thuc_xet_tuyen WHERE ma_phuong_thuc = ${ma_phuong_thuc} FOR UPDATE`;
       if (await tx.diemTrungTuyen.count({ where: { ma_phuong_thuc, OR: [
         { diem: { lt: config.diem_toi_thieu } }, { diem: { gt: config.diem_toi_da } },
@@ -61,6 +76,10 @@ export const updatePhuongThucXetTuyen = async (ma_phuong_thuc: string, data: { t
   }
 };
 
+/**
+ * - Kiểm tra quyền quản trị bằng getAdminId.
+ * - Xóa phuong_thuc_xet_tuyen theo ma_phuong_thuc và trả bản ghi đã xóa.
+ */
 export const deletePhuongThucXetTuyen = async (ma_phuong_thuc: string) => {
   try {
     await adminService.getAdminId();

@@ -1,6 +1,11 @@
 import prisma, { prismaPublic } from "@/libs/prisma";
 import { adminService } from "./user.service";
 
+/**
+ * - Xác thực quản trị viên, kiểm tra mã và ba môn rồi lập các hoán vị.
+ * - Khóa giao dịch và tìm bộ môn trùng trong to_hop_xet_tuyen, bỏ qua ma_to_hop hiện tại khi sửa.
+ * - Tạo mới hoặc cập nhật theo ma_to_hop rồi trả tổ hợp đã lưu.
+ */
 async function saveCombination(code: string, raw: string[], editing: boolean) {
     await adminService.getAdminId();
     validateCombination(code, raw);
@@ -8,7 +13,7 @@ async function saveCombination(code: string, raw: string[], editing: boolean) {
     const permutations = subjects.flatMap((a, i) => subjects.flatMap((b, j) => i === j ? [] :
         [{ ma_mon_1: a, ma_mon_2: b, ma_mon_3: subjects.find((_, k) => k !== i && k !== j)! }]));
     return prisma.$transaction(async tx => {
-        // Serialize all catalog writers so simultaneous reordered duplicates cannot slip through.
+        // Khóa chung ngăn hai giao dịch đồng thời lưu cùng bộ môn theo thứ tự khác nhau.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(71026301)`;
         const duplicate = await tx.toHopXetTuyen.findFirst({ where: {
             ...(editing ? { ma_to_hop: { not: code.trim() } } : {}), OR: permutations,
@@ -20,6 +25,10 @@ async function saveCombination(code: string, raw: string[], editing: boolean) {
     });
 }
 
+/**
+ * - Kiểm tra mã tổ hợp và mã từng môn sau khi bỏ khoảng trắng.
+ * - Báo lỗi nếu không có đúng ba mã môn khác nhau.
+ */
 const validateCombination = (code: string, subjects: string[]) => {
     if (typeof code !== "string" || !code.trim()) throw new Error("Thiếu mã tổ hợp");
     if (subjects.some(subject => typeof subject !== "string" || !subject.trim())) {
@@ -31,6 +40,10 @@ const validateCombination = (code: string, subjects: string[]) => {
 };
 
 export const toHopXetTuyenService = {
+    /**
+     * - Đọc to_hop_xet_tuyen kèm ba môn và số liên kết ctdt_to_hop.
+     * - Trả các tổ hợp theo ma_to_hop tăng dần.
+     */
     getAll: async () => {
         return await prismaPublic.toHopXetTuyen.findMany({
             include: {
@@ -47,14 +60,26 @@ export const toHopXetTuyenService = {
         });
     },
 
+    /**
+     * - Gom ba mã môn rồi gọi saveCombination ở chế độ tạo.
+     * - Trả bản ghi mới trong to_hop_xet_tuyen sau khi kiểm tra trùng.
+     */
     create: async (ma_to_hop: string, ma_mon_1: string, ma_mon_2: string, ma_mon_3: string) => {
         return saveCombination(ma_to_hop, [ma_mon_1, ma_mon_2, ma_mon_3], false);
     },
 
+    /**
+     * - Gọi saveCombination ở chế độ sửa với ma_to_hop và ba mã môn.
+     * - Trả tổ hợp đã cập nhật trong to_hop_xet_tuyen.
+     */
     update: async (ma_to_hop: string, ma_mon_1: string, ma_mon_2: string, ma_mon_3: string) => {
         return saveCombination(ma_to_hop, [ma_mon_1, ma_mon_2, ma_mon_3], true);
     },
 
+    /**
+     * - Xác thực quản trị viên bằng getAdminId.
+     * - Xóa to_hop_xet_tuyen theo ma_to_hop và trả bản ghi đã xóa.
+     */
     delete: async (ma_to_hop: string) => {
         await adminService.getAdminId();
         return await prisma.toHopXetTuyen.delete({
@@ -62,6 +87,10 @@ export const toHopXetTuyenService = {
         });
     },
 
+    /**
+     * - Lọc ctdt_to_hop theo ma_to_hop và lấy chuong_trinh_dao_tao liên quan.
+     * - Trả danh sách theo nam giảm dần.
+     */
     getProgramsByToHop: async (ma_to_hop: string) => {
         return await prismaPublic.ctdtToHop.findMany({
             where: { ma_to_hop },
@@ -74,6 +103,10 @@ export const toHopXetTuyenService = {
         });
     },
 
+    /**
+     * - Xác thực quản trị viên rồi ghép mỗi ma_chuong_trinh với ma_to_hop và nam.
+     * - Thêm hàng loạt vào ctdt_to_hop, bỏ qua dòng trùng và trả số dòng đã thêm.
+     */
     addProgramToToHop: async (ma_to_hop: string, ma_chuong_trinhs: string[], nam: number) => {
         await adminService.getAdminId();
         return await prisma.ctdtToHop.createMany({
@@ -86,6 +119,10 @@ export const toHopXetTuyenService = {
         });
     },
 
+    /**
+     * - Xác thực quản trị viên bằng getAdminId.
+     * - Xóa ctdt_to_hop theo ma_ctdt_to_hop và trả liên kết đã xóa.
+     */
     removeProgramFromToHop: async (ma_ctdt_to_hop: string) => {
         await adminService.getAdminId();
         return await prisma.ctdtToHop.delete({

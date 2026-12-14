@@ -10,17 +10,17 @@ import { adminService } from "./user.service";
 export const nganhHocService = {
     /*====================================================================
         getTotal
+        - Đếm toàn bộ nganh_hoc qua kết nối công khai.
+        - Trả tổng số ngành.
     ====================================================================*/
     getTotal: async () => {
         return await prismaPublic.nganhHoc.count();
     },
     /*====================================================================
-        get — Truy vấn ngành học (5 bộ lọc)
-        term → Fuzzy Search 
-        faculty → Khoa/Viện 
-        toHop → Tổ hợp
-        diemChuan → Mức điểm  
-        year → Năm tuyển sinh
+        get — Tra cứu ngành học
+        - Đọc nganh_hoc kèm khoi_nganh, chuong_trinh_dao_tao, lịch sử điểm và phương thức.
+        - Nếu có faculty, lọc kết quả theo ma_khoi_nganh = faculty.
+        - Trả danh sách ngành sau khi lọc.
     ====================================================================*/
     get: async ({
         page,
@@ -64,6 +64,8 @@ export const nganhHocService = {
     },
     /*====================================================================
         create
+        - Kiểm tra admin WHERE ma_admin = ma_admin_quan_ly trong giao dịch.
+        - Thêm ngành vào nganh_hoc với mã ngành, tên và mã khối.
     ====================================================================*/
         create: async ({
         ma_nganh,
@@ -90,6 +92,8 @@ export const nganhHocService = {
     },
     /*====================================================================
         update
+        - Kiểm tra admin WHERE ma_admin = ma_admin_quan_ly trong giao dịch.
+        - Cập nhật nganh_hoc theo ma_nganh và trả bản ghi đã sửa.
     ====================================================================*/
     update: async (
         ma_nganh: string,
@@ -120,6 +124,8 @@ export const nganhHocService = {
     },
     /*====================================================================
         delete
+        - Kiểm tra admin theo ma_admin trong giao dịch.
+        - Xóa nganh_hoc theo ma_nganh.
     ====================================================================*/
     delete: async (ma_nganh: string, ma_admin: string) => {
         await prisma.$transaction(async (tx) => {

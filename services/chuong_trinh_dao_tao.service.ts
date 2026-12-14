@@ -8,6 +8,10 @@ import prisma, { prismaPublic } from "@/libs/prisma";
 import { adminService } from "./user.service";
 import type { Prisma } from "@/app/generated/prisma/client";
 
+/**
+ * - Tách dấu bằng NFD, bỏ dấu và chuyển đ thành d.
+ * - Đưa về chữ thường và bỏ khoảng trắng hai đầu.
+ */
 const normalize = (s: string) =>
     s
         .normalize("NFD")
@@ -20,6 +24,8 @@ const normalize = (s: string) =>
 export const chuongTrinhDaoTaoService = {
     /*====================================================================
         getTotal
+        - Dùng kết nối công khai để đếm toàn bộ bảng chuong_trinh_dao_tao.
+        - Trả tổng số chương trình.
     ====================================================================*/
     getTotal: async () => {
         return await prismaPublic.chuongTrinhDaoTao.count();
@@ -27,6 +33,8 @@ export const chuongTrinhDaoTaoService = {
 
     /*====================================================================
         get phân trang
+        - Đọc chuong_trinh_dao_tao theo create_at giảm dần.
+        - Bỏ qua (page - 1) × pageSize dòng rồi trả tối đa pageSize chương trình.
     ====================================================================*/
     get: async ({
         page,
@@ -42,12 +50,12 @@ export const chuongTrinhDaoTaoService = {
     },
 
     /*====================================================================
-        get — Truy vấn ngành học (5 bộ lọc)
-        term → Fuzzy Search 
-        faculty → Khoa/Viện 
-        toHop → Tổ hợp
-        diemChuan → Mức điểm  
-        year → Năm tuyển sinh
+        getFilter — Tra cứu chương trình đào tạo
+        - Kiểm tra cách sắp xếp và điểm, lọc chuong_trinh_dao_tao theo nganh_hoc.ma_khoi_nganh và ctdt_to_hop (ma_to_hop, nam) nếu có.
+        - Khi lọc điểm, chọn lich_su_diem_chuan theo nam và diem_trung_tuyen theo ma_phuong_thuc, với 0 < diem ≤ diemChuan.
+        - Nếu không lọc điểm, lấy chương trình có lịch sử hoặc du_doan_diem_chuan cho năm đã chọn.
+        - Phân trang tại cơ sở dữ liệu khi không tìm chữ và dùng thứ tự mặc định, nếu không thì lọc và sắp xếp trước khi cắt trang.
+        - Trả dữ liệu, tổng số kết quả, trang và kích thước trang.
     ====================================================================*/
     getFilter: async ({
         page,
@@ -141,16 +149,28 @@ export const chuongTrinhDaoTaoService = {
         // Sắp xếp toàn bộ kết quả trước khi phân trang, không chỉ 9 thẻ đang hiển thị.
         const codeCollator = new Intl.Collator("vi", { numeric: true });
         const nameCollator = new Intl.Collator("vi");
+        /**
+         * - Đưa giá trị null xuống cuối, kể cả khi sắp xếp giảm dần.
+         * - So sánh hai số còn lại theo chiều yêu cầu.
+         */
         const compareNullable = (a: number | null, b: number | null, descending: boolean) => {
             if (a === null) return b === null ? 0 : 1;
             if (b === null) return -1;
             return descending ? b - a : a - b;
         };
+        /**
+         * - Tìm điểm trong lịch sử đúng năm và mã phương thức.
+         * - Trả điểm dương hữu hạn hoặc null nếu thiếu.
+         */
         const officialScore = (row: typeof data[number]) => {
             const score = row.lich_su_diem_chuan.find(history => history.nam === year)?.diem_trung_tuyen
                 .find(item => item.ma_phuong_thuc === phuongThuc && Number.isFinite(item.diem) && item.diem > 0)?.diem;
             return score ?? null;
         };
+        /**
+         * - Tìm chỉ tiêu trong lịch sử đúng năm.
+         * - Trả giá trị hữu hạn không âm hoặc null.
+         */
         const quota = (row: typeof data[number]) => {
             const value = row.lich_su_diem_chuan.find(history => history.nam === year)?.chi_tieu;
             return value != null && Number.isFinite(value) && value >= 0 ? value : null;
@@ -176,6 +196,8 @@ export const chuongTrinhDaoTaoService = {
 
     /*====================================================================
         getByNganh
+        - Lọc chuong_trinh_dao_tao theo ma_nganh.
+        - Trả danh sách theo create_at giảm dần.
     ====================================================================*/
     getByNganh: async (ma_nganh: string): Promise<ChuongTrinhDaoTaoProps[]> => {
         return await prismaPublic.chuongTrinhDaoTao.findMany({
@@ -186,6 +208,8 @@ export const chuongTrinhDaoTaoService = {
 
     /*====================================================================
         create
+        - Kiểm tra admin theo ma_admin_quan_ly và nganh_hoc theo ma_nganh trong giao dịch.
+        - Thêm chuong_trinh_dao_tao khi cả hai đều tồn tại.
     ====================================================================*/
     create: async ({
         ma_chuong_trinh,
@@ -224,6 +248,8 @@ export const chuongTrinhDaoTaoService = {
 
     /*====================================================================
         update
+        - Kiểm tra admin theo ma_admin_quan_ly và xác minh nganh_hoc nếu truyền ma_nganh.
+        - Cập nhật chuong_trinh_dao_tao theo ma_chuong_trinh và trả bản ghi đã sửa.
     ====================================================================*/
     update: async (
         ma_chuong_trinh: string,
@@ -266,6 +292,8 @@ export const chuongTrinhDaoTaoService = {
 
     /*====================================================================
         delete
+        - Kiểm tra admin theo ma_admin trong giao dịch.
+        - Xóa chuong_trinh_dao_tao theo ma_chuong_trinh.
     ====================================================================*/
     delete: async (ma_chuong_trinh: string, ma_admin: string) => {
         await prisma.$transaction(async (tx) => {
